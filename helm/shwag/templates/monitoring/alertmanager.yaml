@@ -1,0 +1,94 @@
+{{- if .Values.monitoring.alertmanager.enabled }}
+# ── ConfigMap ─────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alertmanager-config
+  namespace: {{ .Values.monitoring.namespace }}
+data:
+  alertmanager.yml: |
+    global:
+      resolve_timeout: 5m
+
+    route:
+      group_by: ['alertname', 'instance']
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 12h
+      receiver: 'null'
+      routes:
+        - receiver: 'null'
+          matchers:
+            - alertname = "Watchdog"
+
+    receivers:
+      - name: 'null'
+      # ── To enable email alerts, uncomment and fill in below ──────────────
+      # - name: 'email-alerts'
+      #   email_configs:
+      #     - to: 'your-email@example.com'
+      #       from: 'alertmanager@shwag.local'
+      #       smarthost: 'smtp.gmail.com:587'
+      #       auth_username: 'your-email@example.com'
+      #       auth_password: 'your-app-password'
+      #       require_tls: true
+
+    inhibit_rules:
+      - source_matchers: [severity = critical]
+        target_matchers: [severity = warning]
+        equal: [alertname, instance]
+---
+# ── Deployment ────────────────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alertmanager
+  namespace: {{ .Values.monitoring.namespace }}
+  labels:
+    {{- include "shwag.labels" . | nindent 4 }}
+    app: alertmanager
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: alertmanager
+  template:
+    metadata:
+      labels:
+        app: alertmanager
+    spec:
+      containers:
+        - name: alertmanager
+          image: "{{ .Values.monitoring.alertmanager.image.repository }}:{{ .Values.monitoring.alertmanager.image.tag }}"
+          imagePullPolicy: {{ .Values.monitoring.alertmanager.image.pullPolicy }}
+          args:
+            - "--config.file=/etc/alertmanager/alertmanager.yml"
+            - "--storage.path=/alertmanager"
+          ports:
+            - containerPort: 9093
+          volumeMounts:
+            - name: config
+              mountPath: /etc/alertmanager
+      volumes:
+        - name: config
+          configMap:
+            name: alertmanager-config
+---
+# ── Service ───────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: alertmanager
+  namespace: {{ .Values.monitoring.namespace }}
+  labels:
+    {{- include "shwag.labels" . | nindent 4 }}
+    app: alertmanager
+spec:
+  selector:
+    app: alertmanager
+  type: {{ .Values.monitoring.alertmanager.service.type }}
+  ports:
+    - name: http
+      port: 9093
+      targetPort: 9093
+{{- end }}

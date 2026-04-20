@@ -1,0 +1,15 @@
+apiVersion: v2
+name: shwag
+description: SHWAG E-Commerce Platform - Full Stack Helm Chart
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - ecommerce
+  - nodejs
+  - react
+  - mongodb
+home: https://github.com/Agammourya15/shwag
+maintainers:
+  - name: Agam Mourya
+dependencies: []

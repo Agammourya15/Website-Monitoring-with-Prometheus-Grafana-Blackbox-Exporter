@@ -1,0 +1,4 @@
+# Namespaces are NOT managed by this chart to avoid ownership conflicts.
+# - The 'shwag' namespace is created by the --create-namespace Helm flag.
+# - The 'monitoring' namespace must be pre-created via:
+#     kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f -

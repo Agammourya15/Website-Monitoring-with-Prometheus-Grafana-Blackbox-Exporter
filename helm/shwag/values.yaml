@@ -1,0 +1,174 @@
+# =========================================================
+# SHWAG Helm Chart — values.yaml
+# =========================================================
+
+# ─── Global ────────────────────────────────────────────
+global:
+  namespace: shwag
+  imageRegistry: ""          # leave empty for local minikube images
+
+# ─── Frontend ──────────────────────────────────────────
+frontend:
+  enabled: true
+  image:
+    repository: shwag-frontend
+    tag: latest
+    pullPolicy: Never          # use local minikube image
+  replicas: 2
+  port: 80
+  service:
+    type: NodePort
+    nodePort: 30080
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "128Mi"
+    limits:
+      cpu: "300m"
+      memory: "256Mi"
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 5
+    cpuUtilization: 70
+
+# ─── Backend ───────────────────────────────────────────
+backend:
+  enabled: true
+  image:
+    repository: shwag-backend
+    tag: latest
+    pullPolicy: Never
+  replicas: 2
+  port: 4000
+  service:
+    type: ClusterIP
+  env:
+    PORT: "4000"
+    # Override secrets below via --set or a secrets YAML
+    MONGO_URI: "mongodb://mongo:27017/shwag"
+    JWT_SECRET: "changeme-super-secret"
+    EMAIL_USER: ""
+    EMAIL_PASS: ""
+    GOOGLE_CLIENT_ID: ""
+  resources:
+    requests:
+      cpu: "150m"
+      memory: "192Mi"
+    limits:
+      cpu: "500m"
+      memory: "512Mi"
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    cpuUtilization: 70
+
+# ─── MongoDB ──────────────────────────────────────────
+mongodb:
+  enabled: true
+  image:
+    repository: mongo
+    tag: "7.0"
+    pullPolicy: IfNotPresent
+  replicas: 1
+  port: 27017
+  service:
+    type: ClusterIP
+  storage:
+    size: 2Gi
+    storageClass: standard      # minikube default storageclass
+  resources:
+    requests:
+      cpu: "200m"
+      memory: "256Mi"
+    limits:
+      cpu: "500m"
+      memory: "512Mi"
+
+# ─── Ingress ──────────────────────────────────────────
+ingress:
+  enabled: true
+  className: nginx
+  host: shwag.local
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+
+# ─── Monitoring (Prometheus + Grafana + Blackbox) ─────
+monitoring:
+  namespace: monitoring
+  prometheus:
+    enabled: true
+    image:
+      repository: prom/prometheus
+      tag: v2.51.0
+      pullPolicy: IfNotPresent
+    port: 9090
+    service:
+      type: NodePort
+      nodePort: 30090
+    storage:
+      size: 2Gi
+    scrapeInterval: 30s
+    evaluationInterval: 30s
+    resources:
+      requests:
+        cpu: "200m"
+        memory: "512Mi"
+      limits:
+        cpu: "500m"
+        memory: "1Gi"
+
+  grafana:
+    enabled: true
+    image:
+      repository: grafana/grafana
+      tag: "10.4.2"
+      pullPolicy: IfNotPresent
+    port: 3000
+    service:
+      type: NodePort
+      nodePort: 30300
+    adminUser: admin
+    adminPassword: admin123
+    storage:
+      size: 1Gi
+    resources:
+      requests:
+        cpu: "100m"
+        memory: "256Mi"
+      limits:
+        cpu: "300m"
+        memory: "512Mi"
+
+  blackbox:
+    enabled: true
+    image:
+      repository: prom/blackbox-exporter
+      tag: v0.24.0
+      pullPolicy: IfNotPresent
+    port: 9115
+    service:
+      type: ClusterIP
+    # Websites to probe
+    targets:
+      - https://www.google.com
+      - https://github.com
+      - http://shwag-frontend.shwag.svc.cluster.local
+    resources:
+      requests:
+        cpu: "50m"
+        memory: "64Mi"
+      limits:
+        cpu: "100m"
+        memory: "128Mi"
+
+  alertmanager:
+    enabled: true
+    image:
+      repository: prom/alertmanager
+      tag: v0.27.0
+      pullPolicy: IfNotPresent
+    port: 9093
+    service:
+      type: ClusterIP

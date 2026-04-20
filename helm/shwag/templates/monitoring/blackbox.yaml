@@ -1,0 +1,92 @@
+{{- if .Values.monitoring.blackbox.enabled }}
+# ── ConfigMap ─────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: blackbox-config
+  namespace: {{ .Values.monitoring.namespace }}
+data:
+  config.yml: |
+    modules:
+      http_2xx:
+        prober: http
+        timeout: 10s
+        http:
+          valid_http_versions: ["HTTP/1.1", "HTTP/2.0"]
+          valid_status_codes: []   # Defaults to 2xx
+          method: GET
+          follow_redirects: true
+          preferred_ip_protocol: "ip4"
+          tls_config:
+            insecure_skip_verify: false
+
+      http_post_2xx:
+        prober: http
+        timeout: 10s
+        http:
+          method: POST
+          valid_status_codes: [200, 201]
+
+      tcp_connect:
+        prober: tcp
+        timeout: 5s
+
+      icmp:
+        prober: icmp
+        timeout: 5s
+---
+# ── Deployment ───────────────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: blackbox-exporter
+  namespace: {{ .Values.monitoring.namespace }}
+  labels:
+    {{- include "shwag.labels" . | nindent 4 }}
+    app: blackbox-exporter
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: blackbox-exporter
+  template:
+    metadata:
+      labels:
+        app: blackbox-exporter
+    spec:
+      containers:
+        - name: blackbox-exporter
+          image: "{{ .Values.monitoring.blackbox.image.repository }}:{{ .Values.monitoring.blackbox.image.tag }}"
+          imagePullPolicy: {{ .Values.monitoring.blackbox.image.pullPolicy }}
+          args:
+            - "--config.file=/etc/blackbox_exporter/config.yml"
+          ports:
+            - containerPort: 9115
+          volumeMounts:
+            - name: config
+              mountPath: /etc/blackbox_exporter
+          resources:
+            {{- toYaml .Values.monitoring.blackbox.resources | nindent 12 }}
+      volumes:
+        - name: config
+          configMap:
+            name: blackbox-config
+---
+# ── Service ───────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: blackbox-exporter
+  namespace: {{ .Values.monitoring.namespace }}
+  labels:
+    {{- include "shwag.labels" . | nindent 4 }}
+    app: blackbox-exporter
+spec:
+  selector:
+    app: blackbox-exporter
+  type: {{ .Values.monitoring.blackbox.service.type }}
+  ports:
+    - name: http
+      port: 9115
+      targetPort: 9115
+{{- end }}

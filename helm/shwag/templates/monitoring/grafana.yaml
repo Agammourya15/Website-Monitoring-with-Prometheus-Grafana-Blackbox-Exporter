@@ -1,0 +1,276 @@
+{{- if .Values.monitoring.grafana.enabled }}
+# ── ConfigMap — datasource ────────────────────────────────────────────────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-datasources
+  namespace: {{ .Values.monitoring.namespace }}
+  labels:
+    grafana_datasource: "1"
+data:
+  datasources.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        type: prometheus
+        access: proxy
+        url: http://prometheus.{{ .Values.monitoring.namespace }}.svc.cluster.local:9090
+        isDefault: true
+        editable: true
+---
+# ── ConfigMap — dashboard provisioning ───────────────────────────────────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-provider
+  namespace: {{ .Values.monitoring.namespace }}
+data:
+  dashboards.yaml: |
+    apiVersion: 1
+    providers:
+      - name: default
+        orgId: 1
+        folder: "SHWAG Monitoring"
+        type: file
+        disableDeletion: false
+        editable: true
+        options:
+          path: /var/lib/grafana/dashboards
+---
+# ── ConfigMap — website monitoring dashboard ──────────────────────────────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-website-dashboard
+  namespace: {{ .Values.monitoring.namespace }}
+data:
+  website-monitoring.json: |
+    {
+      "uid": "website-health",
+      "title": "Website Monitoring — SHWAG",
+      "schemaVersion": 39,
+      "version": 1,
+      "refresh": "30s",
+      "tags": ["blackbox", "http", "uptime"],
+      "panels": [
+        {
+          "id": 1,
+          "type": "stat",
+          "title": "Website Status",
+          "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
+          "targets": [{
+            "expr": "probe_success",
+            "legendFormat": "{{ "{{instance}}" }}"
+          }],
+          "options": {
+            "reduceOptions": {"calcs": ["lastNotNull"]},
+            "orientation": "auto",
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "auto"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "mappings": [
+                {"type": "value", "options": {"0": {"text": "DOWN", "color": "red"}, "1": {"text": "UP", "color": "green"}}}
+              ],
+              "thresholds": {"mode": "absolute", "steps": [{"value": 0, "color": "red"}, {"value": 1, "color": "green"}]}
+            }
+          }
+        },
+        {
+          "id": 2,
+          "type": "timeseries",
+          "title": "HTTP Response Time",
+          "gridPos": {"x": 6, "y": 0, "w": 18, "h": 8},
+          "targets": [{
+            "expr": "probe_duration_seconds",
+            "legendFormat": "{{ "{{instance}}" }}"
+          }],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {"lineWidth": 2}
+            }
+          }
+        },
+        {
+          "id": 3,
+          "type": "stat",
+          "title": "HTTP Status Code",
+          "gridPos": {"x": 0, "y": 4, "w": 6, "h": 4},
+          "targets": [{
+            "expr": "probe_http_status_code",
+            "legendFormat": "{{ "{{instance}}" }}"
+          }],
+          "options": {"reduceOptions": {"calcs": ["lastNotNull"]}}
+        },
+        {
+          "id": 4,
+          "type": "gauge",
+          "title": "SSL Certificate Expiry (days)",
+          "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+          "targets": [{
+            "expr": "(probe_ssl_earliest_cert_expiry - time()) / 86400",
+            "legendFormat": "{{ "{{instance}}" }}"
+          }],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "d",
+              "min": 0,
+              "max": 365,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {"value": 0, "color": "red"},
+                  {"value": 14, "color": "yellow"},
+                  {"value": 30, "color": "green"}
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": 5,
+          "type": "timeseries",
+          "title": "DNS Lookup Time",
+          "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+          "targets": [{
+            "expr": "probe_dns_lookup_time_seconds",
+            "legendFormat": "{{ "{{instance}}" }}"
+          }],
+          "fieldConfig": {"defaults": {"unit": "s"}}
+        },
+        {
+          "id": 6,
+          "type": "timeseries",
+          "title": "Uptime % (last 24h)",
+          "gridPos": {"x": 0, "y": 16, "w": 24, "h": 8},
+          "targets": [{
+            "expr": "avg_over_time(probe_success[24h]) * 100",
+            "legendFormat": "{{ "{{instance}}" }} uptime %"
+          }],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "min": 0,
+              "max": 100,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [{"value": 0, "color": "red"}, {"value": 99, "color": "green"}]
+              }
+            }
+          }
+        }
+      ]
+    }
+---
+# ── PVC ───────────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: grafana-pvc
+  namespace: {{ .Values.monitoring.namespace }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: standard
+  resources:
+    requests:
+      storage: {{ .Values.monitoring.grafana.storage.size }}
+---
+# ── Deployment ───────────────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  namespace: {{ .Values.monitoring.namespace }}
+  labels:
+    {{- include "shwag.labels" . | nindent 4 }}
+    app: grafana
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: grafana
+  template:
+    metadata:
+      labels:
+        app: grafana
+    spec:
+      securityContext:
+        fsGroup: 472
+        runAsUser: 472
+      containers:
+        - name: grafana
+          image: "{{ .Values.monitoring.grafana.image.repository }}:{{ .Values.monitoring.grafana.image.tag }}"
+          imagePullPolicy: {{ .Values.monitoring.grafana.image.pullPolicy }}
+          env:
+            - name: GF_SECURITY_ADMIN_USER
+              value: {{ .Values.monitoring.grafana.adminUser | quote }}
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              value: {{ .Values.monitoring.grafana.adminPassword | quote }}
+            - name: GF_PATHS_PROVISIONING
+              value: /etc/grafana/provisioning
+            - name: GF_SERVER_SERVE_FROM_SUB_PATH
+              value: "false"
+          ports:
+            - containerPort: 3000
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/grafana
+            - name: datasources
+              mountPath: /etc/grafana/provisioning/datasources
+            - name: dashboard-provider
+              mountPath: /etc/grafana/provisioning/dashboards
+            - name: dashboards
+              mountPath: /var/lib/grafana/dashboards
+          resources:
+            {{- toYaml .Values.monitoring.grafana.resources | nindent 12 }}
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 3000
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 3000
+            initialDelaySeconds: 15
+            periodSeconds: 10
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: grafana-pvc
+        - name: datasources
+          configMap:
+            name: grafana-datasources
+        - name: dashboard-provider
+          configMap:
+            name: grafana-dashboard-provider
+        - name: dashboards
+          configMap:
+            name: grafana-website-dashboard
+---
+# ── Service ───────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  namespace: {{ .Values.monitoring.namespace }}
+  labels:
+    {{- include "shwag.labels" . | nindent 4 }}
+    app: grafana
+spec:
+  selector:
+    app: grafana
+  type: {{ .Values.monitoring.grafana.service.type }}
+  ports:
+    - name: http
+      port: 3000
+      targetPort: 3000
+      {{- if eq .Values.monitoring.grafana.service.type "NodePort" }}
+      nodePort: {{ .Values.monitoring.grafana.service.nodePort }}
+      {{- end }}
+{{- end }}

@@ -1,0 +1,286 @@
+{{- if .Values.monitoring.prometheus.enabled }}
+# ── RBAC ─────────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prometheus
+  namespace: {{ .Values.monitoring.namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: prometheus
+rules:
+  - apiGroups: [""]
+    resources:
+      - nodes
+      - nodes/proxy
+      - services
+      - endpoints
+      - pods
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["extensions", "networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list", "watch"]
+  - nonResourceURLs: ["/metrics"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: prometheus
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: prometheus
+subjects:
+  - kind: ServiceAccount
+    name: prometheus
+    namespace: {{ .Values.monitoring.namespace }}
+---
+# ── ConfigMap ─────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+  namespace: {{ .Values.monitoring.namespace }}
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval:     {{ .Values.monitoring.prometheus.scrapeInterval }}
+      evaluation_interval: {{ .Values.monitoring.prometheus.evaluationInterval }}
+
+    alerting:
+      alertmanagers:
+        - static_configs:
+            - targets: ["alertmanager:9093"]
+
+    rule_files:
+      - /etc/prometheus/alert-rules.yml
+
+    scrape_configs:
+      # ── Prometheus self-scrape ──────────────────────────────────────────
+      - job_name: prometheus
+        static_configs:
+          - targets: ["localhost:9090"]
+
+      # ── SHWAG Backend ───────────────────────────────────────────────────
+      - job_name: shwag-backend
+        static_configs:
+          - targets: ["shwag-backend.shwag.svc.cluster.local:4000"]
+
+      # ── Blackbox — HTTP probes ──────────────────────────────────────────
+      - job_name: blackbox-http
+        metrics_path: /probe
+        params:
+          module: [http_2xx]
+        static_configs:
+          - targets:
+{{- range .Values.monitoring.blackbox.targets }}
+              - {{ . }}
+{{- end }}
+        relabel_configs:
+          - source_labels: [__address__]
+            target_label: __param_target
+          - source_labels: [__param_target]
+            target_label: instance
+          - target_label: __address__
+            replacement: blackbox-exporter.{{ .Values.monitoring.namespace }}.svc.cluster.local:9115
+
+      # ── Kubernetes Node metrics ─────────────────────────────────────────
+      - job_name: kubernetes-nodes
+        kubernetes_sd_configs:
+          - role: node
+        relabel_configs:
+          - action: labelmap
+            regex: __meta_kubernetes_node_label_(.+)
+
+      # ── Kubernetes Pods ─────────────────────────────────────────────────
+      - job_name: kubernetes-pods
+        kubernetes_sd_configs:
+          - role: pod
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+            action: keep
+            regex: true
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+            action: replace
+            target_label: __metrics_path__
+            regex: (.+)
+          - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+            action: replace
+            regex: ([^:]+)(?::\d+)?;(\d+)
+            replacement: $1:$2
+            target_label: __address__
+          - action: labelmap
+            regex: __meta_kubernetes_pod_label_(.+)
+          - source_labels: [__meta_kubernetes_namespace]
+            action: replace
+            target_label: kubernetes_namespace
+          - source_labels: [__meta_kubernetes_pod_name]
+            action: replace
+            target_label: kubernetes_pod_name
+
+      # ── kube-state-metrics (pod/deploy/node state) ──────────────────────
+      - job_name: kube-state-metrics
+        static_configs:
+          - targets: ["kube-state-metrics.monitoring.svc.cluster.local:8080"]
+
+  alert-rules.yml: |
+    groups:
+      - name: website-alerts
+        rules:
+          # ── Website DOWN ───────────────────────────────────────────────
+          - alert: WebsiteDown
+            expr: probe_success == 0
+            for: 1m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Website {{ "{{" }} $labels.instance {{ "}}" }} is DOWN"
+              description: >
+                The website {{ "{{" }} $labels.instance {{ "}}" }} has been unreachable
+                for more than 1 minute.
+
+          # ── Slow Response ──────────────────────────────────────────────
+          - alert: SlowResponse
+            expr: probe_duration_seconds > 2
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Slow response for {{ "{{" }} $labels.instance {{ "}}" }}"
+              description: >
+                Response time > 2s for {{ "{{" }} $labels.instance {{ "}}" }}
+                over the last 5 minutes.
+
+          # ── SSL Expiry ─────────────────────────────────────────────────
+          - alert: SSLCertExpiringSoon
+            expr: (probe_ssl_earliest_cert_expiry - time()) / 86400 < 14
+            for: 1h
+            labels:
+              severity: warning
+            annotations:
+              summary: "SSL cert for {{ "{{" }} $labels.instance {{ "}}" }} expiring soon"
+              description: >
+                SSL certificate for {{ "{{" }} $labels.instance {{ "}}" }} will expire in
+                {{ "{{" }} $value | printf "%.0f" {{ "}}" }} days.
+
+          # ── HTTP Error ─────────────────────────────────────────────────
+          - alert: HTTPError
+            expr: probe_http_status_code >= 400
+            for: 2m
+            labels:
+              severity: warning
+            annotations:
+              summary: "HTTP error on {{ "{{" }} $labels.instance {{ "}}" }}"
+              description: >
+                HTTP status code {{ "{{" }} $value {{ "}}" }} returned for
+                {{ "{{" }} $labels.instance {{ "}}" }}.
+
+      - name: pod-alerts
+        rules:
+          # ── Pod CrashLoopBackOff ───────────────────────────────────────
+          - alert: PodCrashLooping
+            expr: >
+              rate(kube_pod_container_status_restarts_total[5m]) * 300 > 3
+            for: 5m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Pod {{ "{{" }} $labels.pod {{ "}}" }} is crash-looping"
+
+          # ── High CPU ───────────────────────────────────────────────────
+          - alert: HighCPUUsage
+            expr: >
+              sum(rate(container_cpu_usage_seconds_total{namespace="shwag"}[5m]))
+              / sum(machine_cpu_cores) * 100 > 80
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "High CPU usage in shwag namespace"
+---
+# ── PersistentVolumeClaim ─────────────────────────────────────────────────────
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: prometheus-pvc
+  namespace: {{ .Values.monitoring.namespace }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: standard
+  resources:
+    requests:
+      storage: {{ .Values.monitoring.prometheus.storage.size }}
+---
+# ── Deployment ───────────────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  namespace: {{ .Values.monitoring.namespace }}
+  labels:
+    {{- include "shwag.labels" . | nindent 4 }}
+    app: prometheus
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: prometheus
+  template:
+    metadata:
+      labels:
+        app: prometheus
+    spec:
+      serviceAccountName: prometheus
+      containers:
+        - name: prometheus
+          image: "{{ .Values.monitoring.prometheus.image.repository }}:{{ .Values.monitoring.prometheus.image.tag }}"
+          imagePullPolicy: {{ .Values.monitoring.prometheus.image.pullPolicy }}
+          args:
+            - "--config.file=/etc/prometheus/prometheus.yml"
+            - "--storage.tsdb.path=/prometheus"
+            - "--storage.tsdb.retention.time=15d"
+            - "--web.console.libraries=/usr/share/prometheus/console_libraries"
+            - "--web.console.templates=/usr/share/prometheus/consoles"
+            - "--web.enable-lifecycle"
+          ports:
+            - containerPort: 9090
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus
+            - name: data
+              mountPath: /prometheus
+          resources:
+            {{- toYaml .Values.monitoring.prometheus.resources | nindent 12 }}
+      volumes:
+        - name: config
+          configMap:
+            name: prometheus-config
+        - name: data
+          persistentVolumeClaim:
+            claimName: prometheus-pvc
+---
+# ── Service ───────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  namespace: {{ .Values.monitoring.namespace }}
+  labels:
+    {{- include "shwag.labels" . | nindent 4 }}
+    app: prometheus
+spec:
+  selector:
+    app: prometheus
+  type: {{ .Values.monitoring.prometheus.service.type }}
+  ports:
+    - name: http
+      port: 9090
+      targetPort: 9090
+      {{- if eq .Values.monitoring.prometheus.service.type "NodePort" }}
+      nodePort: {{ .Values.monitoring.prometheus.service.nodePort }}
+      {{- end }}
+{{- end }}
