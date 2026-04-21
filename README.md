@@ -1,6 +1,9 @@
 # 🚀 SHWAG — Kubernetes + Helm Deployment Guide
 ### Website Monitoring with Prometheus, Grafana & Blackbox Exporter
 
+[![Frontend CI](https://github.com/Agammourya15/Website-Monitoring-with-Prometheus-Grafana-Blackbox-Exporter/actions/workflows/frontend-ci.yml/badge.svg)](https://github.com/Agammourya15/Website-Monitoring-with-Prometheus-Grafana-Blackbox-Exporter/actions/workflows/frontend-ci.yml)
+[![Backend CI](https://github.com/Agammourya15/Website-Monitoring-with-Prometheus-Grafana-Blackbox-Exporter/actions/workflows/backend-ci.yml/badge.svg)](https://github.com/Agammourya15/Website-Monitoring-with-Prometheus-Grafana-Blackbox-Exporter/actions/workflows/backend-ci.yml)
+
 ---
 
 ## 📁 Project Structure Created

@@ -559,7 +559,7 @@ export const ShopContextProvider = ({ children }) => {
   useEffect(() => {
     const fetchProducts = async () => {
       try {
-        const backendUrl = import.meta.env.VITE_BACKEND_URL || 'https://backend-agammaurya15-7047s-projects.vercel.app';
+        const backendUrl = import.meta.env.VITE_BACKEND_URL || '';
         const res  = await fetch(`${backendUrl}/api/products`);
         const data = await res.json();
         if (Array.isArray(data) && data.length > 0) {

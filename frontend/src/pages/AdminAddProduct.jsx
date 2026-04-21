@@ -26,7 +26,7 @@ const AdminAddProduct = () => {
 
   const API_BASE_URL = import.meta.env.VITE_BACKEND_URL 
     ? `${import.meta.env.VITE_BACKEND_URL}/api/products` 
-    : 'https://backend-agammaurya15-7047s-projects.vercel.app/api/products';
+    : '/api/products';
 
   const handleSubmit = async (e) => {
     e.preventDefault();

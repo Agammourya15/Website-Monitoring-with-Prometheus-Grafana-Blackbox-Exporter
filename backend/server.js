@@ -30,7 +30,6 @@ app.use(cors({
     'http://localhost:5173',        // local Vite dev server
     'http://localhost:3000',
     'http://shwag.local',        // local preview
-    /\.vercel\.app$/,               // all *.vercel.app domains (covers preview deploys)
   ],
   credentials: true,
 }));
